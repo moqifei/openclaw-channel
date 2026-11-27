@@ -199,6 +199,11 @@ async function reconnectWsOnly(api: any, state: OpenIMClientState): Promise<void
   log?.info?.(`[openim] account ${state.config.accountId} WS-only reconnect issued`);
 }
 
+/** Token expiry/invalidity is the only reason a reconnect needs a new token. */
+function isTokenFailure(text: string): boolean {
+  return /token/i.test(text);
+}
+
 /**
  * Replace the SDK instance when its internal message task/request map is
  * poisoned. @openim/client-sdk's cancelMessageTasks() only cancels queued
@@ -226,23 +231,50 @@ async function replaceSdkAndLogin(api: any, state: OpenIMClientState, reason: st
 
   const sdk = getSDK();
   state.sdk = sdk;
-  const token = await resolveAccountToken(state.config, { forceRefresh: true });
+  // Reuse the current token unless the failure itself is token related.
+  //
+  // Minting a fresh token on every reconnect is actively harmful against
+  // servers with multiLogin.policy=1 (AllLoginButSameTermKick): creating a token
+  // invalidates the previous one for the same (userID, platformID), so the
+  // server kicks the session that just connected and the client loops
+  // "login -> kicked -> login" roughly once per second. Reconnecting with the
+  // same token is explicitly allowed (the server skips the kick when the token
+  // matches), which keeps the session stable.
+  let token = await resolveAccountToken(state.config, { forceRefresh: isTokenFailure(reason) });
   state.config = { ...state.config, token };
   markMessageAcceptWindow(state);
   markColdStartHistoryWindow(state);
   attachHandlers(sdk, state);
-  try {
-    await sdk.login({
+  const login = (tk: string) =>
+    sdk.login({
       userID: state.config.userID,
-      token,
+      token: tk,
       wsAddr: state.config.wsAddr,
       apiAddr: state.config.apiAddr,
       platformID: state.config.platformID,
       logLevel: state.config.sdkLogLevel ?? LogLevel.Warn,
     });
+  try {
+    await login(token);
   } catch (e) {
-    detachHandlers(state);
-    throw e;
+    // A stale token (kicked or expired server side) is the one case that needs
+    // a fresh one: refresh once and retry, then give up.
+    const message = formatSdkError(e);
+    if (!isTokenFailure(message)) {
+      detachHandlers(state);
+      throw e;
+    }
+    log?.warn?.(
+      `[openim] account ${state.config.accountId} login rejected the reused token (${message}); refreshing token and retrying`
+    );
+    token = await resolveAccountToken(state.config, { forceRefresh: true });
+    state.config = { ...state.config, token };
+    try {
+      await login(token);
+    } catch (retryError) {
+      detachHandlers(state);
+      throw retryError;
+    }
   }
   reconnect.attempts = 0;
   state.connectionLostAtMs = undefined;

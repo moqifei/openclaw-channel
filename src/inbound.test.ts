@@ -194,6 +194,83 @@ test("duplicate SDK callbacks do not issue duplicate mark-as-read requests", asy
   assert.equal(markReadCalls, 1);
 });
 
+test("marks OpenIM group mentions in the dispatch context for Orange collaboration", async () => {
+  let dispatchContext: Record<string, unknown> | undefined;
+  const sdk = {
+    async markConversationMessageAsRead() { return { data: null }; },
+    async getUsersInfo() { return { data: [{ userID: "user-1", nickname: "User One" }] }; },
+    async createCustomMessage(input: { data: string }) { return { data: { customElem: input } }; },
+    async sendMessage() { return { data: {} }; },
+  };
+  const client = state(sdk);
+  client.config.userID = "bot";
+  const api = {
+    config: {},
+    logger: silentLogger(),
+    runtime: {
+      channel: {
+        reply: {
+          async dispatchReplyWithBufferedBlockDispatcher(params: any) {
+            dispatchContext = params.ctx;
+            await params.dispatcherOptions.deliver({ text: "reply" }, { kind: "final" });
+          },
+        },
+      },
+    },
+  };
+  const inbound = {
+    ...message("group-mention"),
+    sessionType: SessionType.Group,
+    groupID: "group-123",
+    atTextElem: { text: "@bot help", atUserList: ["bot"] },
+  } as MessageItem;
+
+  await processInboundMessage(api, client, inbound, "live");
+
+  assert.equal(dispatchContext?.BotWasMentioned, true);
+  assert.equal(dispatchContext?.WasMentioned, true);
+  assert.equal(dispatchContext?.GroupId, "group-123");
+  assert.equal(dispatchContext?.SenderId, "user-1");
+  assert.equal(dispatchContext?.MessageSid, "group-mention");
+});
+
+test("passes exact collaboration approval commands through the mention gate", async () => {
+  let dispatchCalls = 0;
+  const sdk = {
+    async markConversationMessageAsRead() { return { data: null }; },
+    async getUsersInfo() { return { data: [{ userID: "user-1", nickname: "User One" }] }; },
+    async createCustomMessage(input: { data: string }) { return { data: { customElem: input } }; },
+    async sendMessage() { return { data: {} }; },
+  };
+  const client = state(sdk);
+  client.config.requireMention = true;
+  const api = {
+    config: {},
+    logger: silentLogger(),
+    runtime: {
+      channel: {
+        reply: {
+          async dispatchReplyWithBufferedBlockDispatcher(params: any) {
+            dispatchCalls += 1;
+            await params.dispatcherOptions.deliver({ text: "decision received" }, { kind: "final" });
+          },
+        },
+      },
+    },
+  };
+  const approvalId = "a2d2e90f-1d45-43ae-8c88-1f6ca260189f";
+  const inbound = {
+    ...message("approval-command"),
+    sessionType: SessionType.Group,
+    groupID: "group-123",
+    textElem: { content: `处理审批 ${approvalId} 批准` },
+  } as MessageItem;
+
+  await processInboundMessage(api, client, inbound, "live");
+
+  assert.equal(dispatchCalls, 1);
+});
+
 test("mark-as-read uses the SDK login ID when inbound recvID is stale", async () => {
   let markedConversationID = "";
   let markReadStarted!: () => void;

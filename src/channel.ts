@@ -33,6 +33,14 @@ function flattenBlocks(blocks: unknown): string {
   if (Array.isArray(blocks)) return renderContent(blocks);
   if (typeof blocks === "object") {
     const node = blocks as Record<string, unknown>;
+    const approval = renderCollaborationApproval(node.orange_collaboration_approval);
+    if (approval) return approval;
+    const approvalUpdate = renderCollaborationApprovalUpdate(node.orange_collaboration_approval_update);
+    if (approvalUpdate) return approvalUpdate;
+    const result = renderCollaborationText(node.orange_collaboration_result);
+    if (result) return result;
+    const receipt = renderCollaborationText(node.orange_collaboration_receipt);
+    if (receipt) return receipt;
     // 飞书 post 形状：{ zh_cn: { content: [[{ tag: "text", text: "..." }]] } }
     for (const locale of ["zh_cn", "en_us", "ja_jp"]) {
       const rendered = renderContent((node[locale] as Record<string, unknown> | undefined)?.content);
@@ -42,6 +50,49 @@ function flattenBlocks(blocks: unknown): string {
   }
   if (typeof blocks === "string") return blocks;
   return "";
+}
+
+function renderCollaborationApproval(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const approval = value as Record<string, unknown>;
+  const approvalId = String(approval.approval_id ?? "").trim();
+  if (!approvalId) return "";
+  const lines = [
+    "需要授权后才能继续执行此操作。",
+    `任务：${String(approval.task_id ?? "")}`,
+    `发起人：${String(approval.requester_name ?? "未知")}`,
+    `工具：${String(approval.tool_name ?? "未知")}`,
+  ];
+  const args = String(approval.arguments ?? "").trim();
+  if (args) lines.push(`参数：${args}`);
+  lines.push(
+    `审批编号：${approvalId}`,
+    `批准：处理审批 ${approvalId} 批准`,
+    `拒绝：处理审批 ${approvalId} 拒绝`,
+  );
+  return lines.join("\n");
+}
+
+function renderCollaborationApprovalUpdate(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const update = value as Record<string, unknown>;
+  const approvalId = String(update.approval_id ?? "").trim();
+  if (!approvalId) return "";
+  const state = String(update.state ?? "");
+  const labels: Record<string, string> = {
+    approved: "已批准",
+    denied: "已拒绝",
+    expired: "已过期",
+    cancelled: "已取消",
+    interrupted: "已中断，操作未执行",
+  };
+  return `审批 ${approvalId}${labels[state] ? ` ${labels[state]}` : ` 状态：${state}`}。`;
+}
+
+function renderCollaborationText(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const text = (value as Record<string, unknown>).text;
+  return typeof text === "string" ? text.trim() : "";
 }
 
 /** 把 content（可能是 [[node]] 或 [node]）渲染为多行文本。 */

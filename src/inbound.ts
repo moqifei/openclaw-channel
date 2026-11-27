@@ -360,6 +360,12 @@ function isWhitelistedSender(client: OpenIMClientState, msg: MessageItem): boole
   return whitelist.some((id) => id === senderId);
 }
 
+function isOrangeCollaborationControlCommand(text: string): boolean {
+  const approval = /^处理审批\s+[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\s+(?:批准|拒绝)$/i;
+  const cancel = /^取消任务\s+[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  return approval.test(text.trim()) || cancel.test(text.trim());
+}
+
 async function sendReplyFromInbound(client: OpenIMClientState, msg: MessageItem, text: string): Promise<void> {
   const isGroup = isGroupMessage(msg);
   const target: ParsedTarget = isGroup ? { kind: "group", id: String(msg.groupID) } : { kind: "user", id: String(msg.sendID) };
@@ -840,17 +846,18 @@ export async function processInboundMessage(
 
   const group = isGroupMessage(msg);
   const mentioned = group && isMentionedInGroup(msg, client.config.userID);
+  const collaborationCommand = isOrangeCollaborationControlCommand(inbound.body);
   const hasWhitelist = client.config.inboundWhitelist.length > 0;
   if (hasWhitelist) {
     if (!isWhitelistedSender(client, msg)) {
       await markInboundConversationAsRead(api, client, msg, "not-whitelisted");
       return;
     }
-    if (group && !mentioned) {
+    if (group && !mentioned && !collaborationCommand) {
       await markInboundConversationAsRead(api, client, msg, "not-mentioned");
       return;
     }
-  } else if (group && client.config.requireMention && !mentioned) {
+  } else if (group && client.config.requireMention && !mentioned && !collaborationCommand) {
     await markInboundConversationAsRead(api, client, msg, "not-mentioned");
     return;
   }
@@ -912,6 +919,8 @@ export async function processInboundMessage(
     SenderName: fromLabel,
     SenderId: senderId,
     SenderUsername: userInfo.username,
+    WasMentioned: mentioned,
+    BotWasMentioned: mentioned,
     Provider: "openim",
     Surface: "openim",
     MessageSid: msg.clientMsgID || `openim-${Date.now()}`,

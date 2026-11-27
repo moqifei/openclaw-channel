@@ -5,6 +5,10 @@ export function parseTarget(to?: string): ParsedTarget | null {
   if (!raw) return null;
 
   const t = raw.replace(/^openim:/i, "");
+  if (t.startsWith("chat:")) {
+    const id = t.slice("chat:".length).trim();
+    return id ? { kind: "group", id } : null;
+  }
   if (t.startsWith("user:")) {
     const id = t.slice("user:".length).trim();
     return id ? { kind: "user", id } : null;

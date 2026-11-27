@@ -65,6 +65,44 @@ test("renders structured rich content as non-empty OpenIM text", () => {
   assert.equal(renderOutboundBody("fallback", [{ text: "plain block" }]), "plain block");
 });
 
+test("renders Orange collaboration approvals as actionable text", () => {
+  const approvalId = "a2d2e90f-1d45-43ae-8c88-1f6ca260189f";
+  const rendered = renderOutboundBody("fallback", {
+    orange_collaboration_approval: {
+      approval_id: approvalId,
+      task_id: "task-1",
+      requester_name: "小明",
+      tool_name: "shell",
+      arguments: '{"command":"git status"}',
+    },
+  });
+
+  assert.match(rendered, /需要授权后才能继续执行此操作/);
+  assert.match(rendered, new RegExp(`处理审批 ${approvalId} 批准`));
+  assert.match(rendered, new RegExp(`处理审批 ${approvalId} 拒绝`));
+  assert.match(rendered, /\{"command":"git status"\}/);
+});
+
+test("renders collaboration result, receipt, and approval status blocks", () => {
+  assert.equal(
+    renderOutboundBody("fallback", { orange_collaboration_result: { text: "任务结果" } }),
+    "任务结果",
+  );
+  assert.equal(
+    renderOutboundBody("fallback", { orange_collaboration_receipt: { text: "已接收任务" } }),
+    "已接收任务",
+  );
+  assert.equal(
+    renderOutboundBody("", {
+      orange_collaboration_approval_update: {
+        approval_id: "approval-1",
+        state: "approved",
+      },
+    }),
+    "审批 approval-1 已批准。",
+  );
+});
+
 test("falls back to text for unsupported rich content", () => {
   assert.equal(renderOutboundBody("fallback", { unsupported: true }), "fallback");
 });
@@ -77,6 +115,28 @@ test("success updates lastFlushMs", async () => {
   assert.equal(typeof state.lastFlushMs, "number");
   assert.ok((state.lastFlushMs as number) >= NOW);
   assert.equal(isStdoutBroken(state), false);
+});
+
+test("routes Orange chat targets to OpenIM groups", async () => {
+  let sent: any;
+  const sdk = {
+    createTextMessage: async (text: string) => ({ data: { text } }),
+    async sendMessage(args: unknown) {
+      sent = args;
+      return { data: {} };
+    },
+  } as any;
+  __setTestClient("test-account", makeState(sdk));
+
+  const result = await OpenIMChannelPlugin.outbound.sendText({
+    to: "chat:group-123",
+    text: "approval",
+    accountId: "test-account",
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(sent.groupID, "group-123");
+  assert.equal(sent.recvID, "");
 });
 
 test("EPIPE marks stdoutBroken", async () => {
